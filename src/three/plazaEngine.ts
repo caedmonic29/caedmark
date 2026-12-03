@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
+import type { BillboardConfig, BillboardVideoItem } from '../config/billboardConfig';
+import type { CharacterAppearance } from '../config/characterPresets';
 import type { RoomNpcConfig } from '../config/roomApps';
 import { createPlazaAudio } from './audio';
 import { createArticulatedCharacter } from './character';
@@ -11,6 +14,7 @@ import { createThirdPersonCamera } from './thirdPersonCamera';
 import type {
   ActiveLocation,
   AtmospherePreset,
+  BillboardPromptInfo,
   BuildingId,
   CameraPreset,
   Collider,
@@ -22,10 +26,12 @@ import type {
 
 export interface PlazaEngineOptions {
   container: HTMLElement;
+  initialAppearance?: CharacterAppearance;
   onTelemetry: (telemetry: PlazaTelemetry) => void;
   onContextLost: (lost: boolean) => void;
   onTransitionFade: (fading: boolean) => void;
   onNpcTalk: (buildingId: BuildingId) => void;
+  onBillboardInteract: () => void;
 }
 
 interface AtmosphereConfig {
@@ -96,6 +102,8 @@ const ATMOSPHERES: Record<AtmospherePreset, AtmosphereConfig> = {
 const _forwardVec = new THREE.Vector3();
 const _rightVec = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _billboardVec = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
 const _ndcPointer = new THREE.Vector2();
 
@@ -215,7 +223,15 @@ function resolveCollisions(
 export function mountPlazaEngine(
   options: PlazaEngineOptions,
 ): PlazaControllerHandle & { dispose: () => void } {
-  const { container, onTelemetry, onContextLost, onTransitionFade, onNpcTalk } = options;
+  const {
+    container,
+    initialAppearance,
+    onTelemetry,
+    onContextLost,
+    onTransitionFade,
+    onNpcTalk,
+    onBillboardInteract,
+  } = options;
   const isSoftwareGl = detectSoftwareGl();
 
   const renderer = new THREE.WebGLRenderer({
@@ -228,16 +244,34 @@ export function mountPlazaEngine(
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+  const initWidth = container.clientWidth || window.innerWidth;
+  const initHeight = container.clientHeight || window.innerHeight;
+  renderer.setSize(initWidth, initHeight);
 
   const canvas = renderer.domElement;
   canvas.style.display = 'block';
+  canvas.style.position = 'relative';
+  canvas.style.zIndex = '0';
   canvas.style.width = '100%';
   canvas.style.height = '100%';
   canvas.style.touchAction = 'none';
   container.appendChild(canvas);
 
+  const cssRenderer = new CSS3DRenderer();
+  cssRenderer.setSize(initWidth, initHeight);
+  const cssDom = cssRenderer.domElement;
+  cssDom.style.position = 'absolute';
+  cssDom.style.inset = '0';
+  cssDom.style.width = '100%';
+  cssDom.style.height = '100%';
+  cssDom.style.pointerEvents = 'none';
+  cssDom.style.overflow = 'hidden';
+  cssDom.style.zIndex = '1';
+  cssDom.style.visibility = 'hidden';
+  container.appendChild(cssDom);
+
   const scene = new THREE.Scene();
+  const cssScene = new THREE.Scene();
   const initialAtmo = ATMOSPHERES.morning;
   scene.fog = new THREE.FogExp2(initialAtmo.fogColor.getHex(), initialAtmo.fogDensity);
 
@@ -297,13 +331,18 @@ export function mountPlazaEngine(
   const materials = createMaterialLibrary(textures, isSoftwareGl);
   const world = createPlazaWorld(materials, isSoftwareGl, maxAnisotropy);
   scene.add(world.group);
+  cssScene.add(world.billboard.cssObject);
 
   const interiors = createInteriorRooms(materials, maxAnisotropy);
   scene.add(interiors.rooms.school.group);
   scene.add(interiors.rooms.clm2.group);
   scene.add(interiors.rooms.gameCenter.group);
 
-  const character = createArticulatedCharacter(materials.contactShadow);
+  const character = createArticulatedCharacter(
+    materials.contactShadow,
+    initialAppearance,
+    maxAnisotropy,
+  );
   character.group.position.set(0, 0, 15.5);
   character.group.rotation.y = Math.PI; // Facing central fountain at spawn
   scene.add(character.group);
@@ -333,12 +372,15 @@ export function mountPlazaEngine(
   let lastClickDist = Infinity;
   let navMode: 'keyboard' | 'click' = 'keyboard';
   let activeAtmosphere: AtmospherePreset = 'morning';
+  let activeCameraPreset: CameraPreset = 'thirdPerson';
   let activeLocation: ActiveLocation = 'plaza';
   let nearbyDoor: DoorPromptInfo | null = null;
   let nearbyNpc: NpcPromptInfo | null = null;
+  let nearbyBillboard: BillboardPromptInfo | null = null;
   let pendingAutoDoorId: string | null = null;
   let pendingAutoNpcId: string | null = null;
   let dialogueOpen = false;
+  let characterPreviewOpen = false;
   let isTransitioning = false;
   let transitionTimerA = 0;
   let transitionTimerB = 0;
@@ -474,6 +516,18 @@ export function mountPlazaEngine(
     onNpcTalk(nearbyNpc.buildingId);
   };
 
+  const triggerBillboardInteract = () => {
+    if (isTransitioning || dialogueOpen || characterPreviewOpen || activeLocation !== 'plaza') {
+      return;
+    }
+    clickTarget = null;
+    pendingAutoNpcId = null;
+    pendingAutoDoorId = null;
+    keys.clear();
+    world.hideDestinationMarker();
+    onBillboardInteract();
+  };
+
   const setDialogueOpen = (open: boolean) => {
     dialogueOpen = open;
     if (open) {
@@ -484,8 +538,27 @@ export function mountPlazaEngine(
     }
   };
 
+  const setCharacterAppearance = (appearance: CharacterAppearance) => {
+    character.setAppearance(appearance);
+  };
+
+  const setCharacterPreview = (open: boolean) => {
+    characterPreviewOpen = open;
+    if (open) {
+      keys.clear();
+      clickTarget = null;
+      pendingAutoDoorId = null;
+      pendingAutoNpcId = null;
+      world.hideDestinationMarker();
+      if (activeLocation !== 'plaza') {
+        interiors.rooms[activeLocation].hideDestinationMarker();
+      }
+    }
+    thirdPersonCam.setPreviewMode(open, characterYaw, activeCameraPreset);
+  };
+
   const resetCharacter = () => {
-    if (dialogueOpen) return;
+    if (dialogueOpen || characterPreviewOpen) return;
     if (activeLocation !== 'plaza') {
       transitionToLocation('plaza', activeLocation);
       return;
@@ -507,7 +580,7 @@ export function mountPlazaEngine(
   // =========================================================================
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (isTransitioning || dialogueOpen) return;
+    if (isTransitioning || dialogueOpen || characterPreviewOpen) return;
     const code = e.code;
     keys.add(code);
 
@@ -516,6 +589,8 @@ export function mountPlazaEngine(
         triggerNpcTalk();
       } else if (nearbyDoor) {
         triggerDoor();
+      } else if (nearbyBillboard) {
+        triggerBillboardInteract();
       }
     }
     if (code === 'Space') {
@@ -566,7 +641,7 @@ export function mountPlazaEngine(
 
   const getActiveInteractiveMeshes = (): THREE.Object3D[] => {
     if (activeLocation === 'plaza') {
-      return world.doors.map((d) => d.hitMesh);
+      return [...world.doors.map((d) => d.hitMesh), world.billboard.hitMesh];
     }
     const room = interiors.rooms[activeLocation];
     return [room.exitDoor.hitMesh, room.npc.hitMesh];
@@ -614,17 +689,23 @@ export function mountPlazaEngine(
   };
 
   const handleClickToMove = (clientX: number, clientY: number) => {
-    if (isTransitioning || dialogueOpen) return;
+    if (isTransitioning || dialogueOpen || characterPreviewOpen) return;
     const rect = canvas.getBoundingClientRect();
     _ndcPointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _ndcPointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     _raycaster.setFromCamera(_ndcPointer, camera);
 
-    // 1. Check if player clicked an interactive front door, exit door, or room NPC
+    // 1. Check if player clicked an interactive front door, billboard, exit door, or room NPC
     const interactiveHits = _raycaster.intersectObjects(getActiveInteractiveMeshes(), false);
     if (interactiveHits.length > 0) {
       const userData = interactiveHits[0].object.userData;
+      const billboardId = userData.billboardId as string | undefined;
+      if (billboardId && activeLocation === 'plaza') {
+        triggerBillboardInteract();
+        return;
+      }
+
       const npcId = userData.npcId as string | undefined;
       if (npcId && activeLocation !== 'plaza') {
         const room = interiors.rooms[activeLocation];
@@ -765,6 +846,7 @@ export function mountPlazaEngine(
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    cssRenderer.setSize(w, h);
   };
 
   const onWebglLost = (e: Event) => {
@@ -798,6 +880,7 @@ export function mountPlazaEngine(
   let lastSentLocation: ActiveLocation = 'plaza';
   let lastSentDoorId: string | null = null;
   let lastSentNpcId: string | null = null;
+  let lastSentBillboardId: string | null = null;
   let currentLampIntensity = initialAtmo.lampIntensity;
   let currentLanternEmissive = initialAtmo.lanternEmissive;
 
@@ -865,8 +948,8 @@ export function mountPlazaEngine(
     const elapsed = clock.getElapsedTime();
     const currentRoom = activeLocation === 'plaza' ? null : interiors.rooms[activeLocation];
 
-    // 1. Read keyboard movement input (paused during fade transition or NPC dialogue)
-    const movementLocked = isTransitioning || dialogueOpen;
+    // 1. Read keyboard movement input (paused during fade transition, NPC dialogue, or character preview)
+    const movementLocked = isTransitioning || dialogueOpen || characterPreviewOpen;
     const kbForward = movementLocked
       ? 0
       : (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
@@ -1009,10 +1092,11 @@ export function mountPlazaEngine(
       floorY,
     );
 
-    // 8. Door & NPC proximity detection + threshold feedback
+    // 8. Door, NPC & Billboard proximity detection + threshold feedback
     let detectedDoor: DoorPromptInfo | null = null;
     let detectedNpc: NpcPromptInfo | null = null;
-    if (!isTransitioning && !dialogueOpen) {
+    let detectedBillboard: BillboardPromptInfo | null = null;
+    if (!isTransitioning && !dialogueOpen && !characterPreviewOpen) {
       if (currentRoom) {
         const dNpc = Math.hypot(
           pos.x - currentRoom.npc.triggerPos.x,
@@ -1069,15 +1153,28 @@ export function mountPlazaEngine(
             };
           }
         }
+
+        const dBillboard = Math.hypot(
+          pos.x - world.billboard.triggerPos.x,
+          pos.z - world.billboard.triggerPos.z,
+        );
+        if (dBillboard <= 4.8) {
+          detectedBillboard = {
+            id: world.billboard.id,
+            title: 'Plaza Jumbotron',
+            promptText: 'Press E or Click Screen to Select Video',
+          };
+        }
       }
     }
     nearbyDoor = detectedDoor;
     nearbyNpc = detectedNpc;
+    nearbyBillboard = detectedBillboard;
 
     if (currentRoom) {
       currentRoom.update(dt, elapsed, Boolean(detectedNpc));
     } else {
-      world.update(dt, elapsed);
+      world.update(dt, elapsed, Boolean(detectedBillboard));
       updateAtmosphereTransition(dt);
     }
 
@@ -1097,20 +1194,23 @@ export function mountPlazaEngine(
 
     skyDome.position.copy(camera.position);
 
-    // 9. Throttled HUD telemetry (~12 Hz, or immediately if door/NPC/location changed)
+    // 9. Throttled HUD telemetry (~12 Hz, or immediately if door/NPC/billboard/location changed)
     telemetryTimer += dt;
     const nextDoorId = nearbyDoor ? nearbyDoor.id : null;
     const nextNpcId = nearbyNpc ? nearbyNpc.id : null;
+    const nextBillboardId = nearbyBillboard ? nearbyBillboard.id : null;
     if (
       telemetryTimer >= 0.08 ||
       activeLocation !== lastSentLocation ||
       nextDoorId !== lastSentDoorId ||
-      nextNpcId !== lastSentNpcId
+      nextNpcId !== lastSentNpcId ||
+      nextBillboardId !== lastSentBillboardId
     ) {
       telemetryTimer = 0;
       lastSentLocation = activeLocation;
       lastSentDoorId = nextDoorId;
       lastSentNpcId = nextNpcId;
+      lastSentBillboardId = nextBillboardId;
       let nearLandmark: string | null = null;
       if (currentRoom) {
         nearLandmark = currentRoom.name;
@@ -1133,10 +1233,33 @@ export function mountPlazaEngine(
         location: activeLocation,
         nearbyDoor,
         nearbyNpc,
+        nearbyBillboard,
       });
     }
 
     renderer.render(scene, camera);
+
+    // Synchronize CSS3DRenderer YouTube embed cleanly only when outdoors, in front of camera, and no overlay open
+    const shouldShowCss =
+      activeLocation === 'plaza' &&
+      !isTransitioning &&
+      !dialogueOpen &&
+      !characterPreviewOpen &&
+      world.billboard.hasActiveVideo();
+
+    if (shouldShowCss) {
+      world.billboard.syncCssTransform();
+      _billboardVec.subVectors(world.billboard.cssObject.position, camera.position);
+      camera.getWorldDirection(_camForward);
+      if (_billboardVec.dot(_camForward) > 0.25) {
+        cssDom.style.visibility = 'visible';
+        cssRenderer.render(cssScene, camera);
+      } else {
+        cssDom.style.visibility = 'hidden';
+      }
+    } else {
+      cssDom.style.visibility = 'hidden';
+    }
 
     if (isSoftwareGl) {
       afterDraw(tick);
@@ -1162,6 +1285,7 @@ export function mountPlazaEngine(
   };
 
   const setCameraPreset = (preset: CameraPreset) => {
+    activeCameraPreset = preset;
     thirdPersonCam.setPreset(preset);
   };
 
@@ -1208,6 +1332,9 @@ export function mountPlazaEngine(
     if (canvas.parentElement === container) {
       container.removeChild(canvas);
     }
+    if (cssDom.parentElement === container) {
+      container.removeChild(cssDom);
+    }
   };
 
   const syncRoomConfigs = (configs: Record<BuildingId, RoomNpcConfig>) => {
@@ -1221,6 +1348,14 @@ export function mountPlazaEngine(
     lastSentNpcId = '__refresh__';
   };
 
+  const setBillboardConfig = (config: BillboardConfig) => {
+    world.billboard.setConfig(config);
+  };
+
+  const setActiveBillboardVideo = (video: BillboardVideoItem | null) => {
+    world.billboard.setActiveVideo(video);
+  };
+
   return {
     setAtmosphere,
     setCameraPreset,
@@ -1229,8 +1364,13 @@ export function mountPlazaEngine(
     resetCharacter,
     triggerDoor,
     triggerNpcTalk,
+    triggerBillboardInteract,
     setDialogueOpen,
+    setCharacterAppearance,
+    setCharacterPreview,
     syncRoomConfigs,
+    setBillboardConfig,
+    setActiveBillboardVideo,
     dispose,
   };
 }

@@ -1,0 +1,114 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything not explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'caedmonic29@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidVisitorCheckIn(data) {
+      return data.keys().hasAll(['visitorName', 'gender', 'outfit', 'dateKey', 'sessionId', 'visitedAt'])
+        && data.keys().hasOnly(['visitorName', 'gender', 'outfit', 'dateKey', 'sessionId', 'visitedAt'])
+        && data.visitorName is string
+        && data.visitorName.size() >= 1
+        && data.visitorName.size() <= 24
+        && data.gender is string
+        && data.gender in ['male', 'female']
+        && data.outfit is string
+        && data.outfit.size() >= 1
+        && data.outfit.size() <= 24
+        && data.dateKey is string
+        && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.sessionId is string
+        && data.sessionId.matches('^[a-zA-Z0-9_\\-]{8,64}$')
+        && data.visitedAt == request.time;
+    }
+
+    function isValidBillboardConfig(data) {
+      return data.keys().hasAll(['welcomeMessage', 'videos', 'updatedAt'])
+        && data.keys().hasOnly(['welcomeMessage', 'videos', 'updatedAt'])
+        && data.welcomeMessage is string
+        && data.welcomeMessage.size() >= 1
+        && data.welcomeMessage.size() <= 240
+        && data.videos is list
+        && data.videos.size() <= 20
+        && (
+          data.videos.size() == 0
+          || (
+            data.videos[0] is map
+            && data.videos[0].keys().hasAll(['id', 'title', 'description', 'youtubeId'])
+            && data.videos[0].keys().hasOnly(['id', 'title', 'description', 'youtubeId'])
+            && data.videos[0].id is string
+            && data.videos[0].id.size() >= 1
+            && data.videos[0].id.size() <= 64
+            && data.videos[0].title is string
+            && data.videos[0].title.size() >= 1
+            && data.videos[0].title.size() <= 100
+            && data.videos[0].description is string
+            && data.videos[0].description.size() <= 240
+            && data.videos[0].youtubeId is string
+            && data.videos[0].youtubeId.matches('^[a-zA-Z0-9_\\-]{6,20}$')
+          )
+        )
+        && data.updatedAt == request.time;
+    }
+
+    // Startup connectivity probe document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // Public plaza visitor check-ins (create-only for guests, delete for verified admins)
+    match /visitors/{visitorId} {
+      allow get: if isValidId(visitorId)
+        && resource.data.dateKey is string
+        && resource.data.visitorName is string;
+      allow list: if resource.data.dateKey is string
+        && resource.data.visitorName is string;
+      allow create: if isValidId(visitorId) && isValidVisitorCheckIn(incoming());
+      allow update: if false;
+      allow delete: if isValidId(visitorId) && isAdmin();
+    }
+
+    // Plaza 3D Jumbotron / Billboard config (public get for visitors, verified admin writes)
+    match /billboard/{configId} {
+      allow get: if isValidId(configId)
+        && resource.data.welcomeMessage is string
+        && resource.data.videos is list;
+      allow list: if false;
+      allow create: if isValidId(configId) && isAdmin() && isValidBillboardConfig(incoming());
+      allow update: if isValidId(configId)
+        && isAdmin()
+        && isValidBillboardConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['welcomeMessage', 'videos', 'updatedAt']);
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+  }
+}

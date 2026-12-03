@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "VisitorCheckIn": {
+      "title": "VisitorCheckIn",
+      "description": "A public guest visit record in Caed Plaza with display name, avatar style, date key, and server timestamp.",
+      "type": "object",
+      "properties": {
+        "visitorName": {
+          "type": "string",
+          "description": "Display name entered by the guest (or Plaza Guest if unnamed).",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "gender": {
+          "type": "string",
+          "description": "Character gender selected by the guest.",
+          "enum": ["male", "female"]
+        },
+        "outfit": {
+          "type": "string",
+          "description": "Character outfit variation identifier.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date of the visit in YYYY-MM-DD format.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Anonymous per-browser session identifier used to deduplicate daily visitor counts.",
+          "pattern": "^[a-zA-Z0-9_-]{8,64}$"
+        },
+        "visitedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the visitor check-in."
+        }
+      },
+      "required": ["visitorName", "gender", "outfit", "dateKey", "sessionId", "visitedAt"]
+    },
+    "BillboardConfig": {
+      "title": "BillboardConfig",
+      "description": "Public plaza 3D Jumbotron configuration containing the welcome message and curated YouTube videos managed by Admin.",
+      "type": "object",
+      "properties": {
+        "welcomeMessage": {
+          "type": "string",
+          "description": "Default welcome message displayed on the 3D billboard before a video is selected.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "videos": {
+          "type": "array",
+          "description": "Bounded list (max 20) of YouTube video entries with id, title, description, and youtubeId."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last admin update."
+        }
+      },
+      "required": ["welcomeMessage", "videos", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/visitors/{visitorId}": {
+      "schema": {
+        "$ref": "#/entities/VisitorCheckIn"
+      },
+      "description": "Immutable visitor check-in log entries used to render the visitor list and aggregate daily visitor counts."
+    },
+    "/billboard/{configId}": {
+      "schema": {
+        "$ref": "#/entities/BillboardConfig"
+      },
+      "description": "Plaza 3D billboard configuration document (e.g. main) readable by all guests and writable only by verified admins."
+    }
+  }
+}

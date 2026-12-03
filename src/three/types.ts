@@ -1,3 +1,5 @@
+import type { BillboardConfig, BillboardVideoItem } from '../config/billboardConfig';
+import type { CharacterAppearance } from '../config/characterPresets';
 import type { RoomNpcConfig } from '../config/roomApps';
 
 export type AtmospherePreset = 'morning' | 'golden' | 'twilight';
@@ -52,6 +54,12 @@ export interface NpcPromptInfo {
   promptText: string;
 }
 
+export interface BillboardPromptInfo {
+  id: string;
+  title: string;
+  promptText: string;
+}
+
 export interface PlazaTelemetry {
   x: number;
   z: number;
@@ -62,6 +70,7 @@ export interface PlazaTelemetry {
   location: ActiveLocation;
   nearbyDoor: DoorPromptInfo | null;
   nearbyNpc: NpcPromptInfo | null;
+  nearbyBillboard: BillboardPromptInfo | null;
 }
 
 export interface PlazaControllerHandle {
@@ -72,6 +81,11 @@ export interface PlazaControllerHandle {
   resetCharacter: () => void;
   triggerDoor: () => void;
   triggerNpcTalk: () => void;
+  triggerBillboardInteract: () => void;
   setDialogueOpen: (open: boolean) => void;
+  setCharacterAppearance: (appearance: CharacterAppearance) => void;
+  setCharacterPreview: (open: boolean) => void;
   syncRoomConfigs: (configs: Record<BuildingId, RoomNpcConfig>) => void;
+  setBillboardConfig: (config: BillboardConfig) => void;
+  setActiveBillboardVideo: (video: BillboardVideoItem | null) => void;
 }

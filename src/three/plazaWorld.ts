@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MaterialLibrary } from './materials';
+import { createPlazaBillboard, type PlazaBillboard } from './plazaBillboard';
 import { createPlazaBuildings, type OutdoorDoorEntry } from './plazaBuildings';
 import type { Collider } from './types';
 
@@ -16,12 +17,13 @@ export interface PlazaWorld {
   colliders: Collider[];
   landmarks: PlazaLandmark[];
   doors: OutdoorDoorEntry[];
+  billboard: PlazaBillboard;
   lampLights: THREE.PointLight[];
   maxPlayableRadius: number;
   groundHeightAt: (x: number, z: number) => number;
   showDestinationMarker: (x: number, z: number) => void;
   hideDestinationMarker: () => void;
-  update: (dt: number, elapsed: number) => void;
+  update: (dt: number, elapsed: number, isNearBillboard?: boolean) => void;
   dispose: () => void;
 }
 
@@ -795,6 +797,13 @@ export function createPlazaWorld(
   colliders.push(...buildings.colliders);
 
   // =========================================================================
+  // 6C. OUTDOOR 3D JUMBOTRON / VIDEO BILLBOARD
+  // =========================================================================
+  const billboard = createPlazaBillboard(materials, maxAnisotropy);
+  group.add(billboard.group);
+  colliders.push(...billboard.colliders);
+
+  // =========================================================================
   // 7. CLICK-TO-MOVE GROUND TARGET MARKER
   // =========================================================================
   const markerGroup = new THREE.Group();
@@ -844,6 +853,7 @@ export function createPlazaWorld(
   // =========================================================================
   const landmarks: PlazaLandmark[] = [
     ...buildings.landmarks,
+    { name: 'Plaza Jumbotron', x: -12.2, z: -18.8, radius: 6.8 },
     { name: 'Central Fountain Terrace', x: 0, z: 0, radius: 10.5 },
     { name: 'North Colonnade', x: 0, z: -24.5, radius: 7.5 },
     { name: 'South Colonnade', x: 0, z: 24.5, radius: 7.5 },
@@ -856,7 +866,7 @@ export function createPlazaWorld(
   // Pre-allocated animation helpers (zero GC in loop)
   const _dummyObj = new THREE.Object3D();
 
-  const update = (dt: number, elapsed: number) => {
+  const update = (dt: number, elapsed: number, isNearBillboard = false) => {
     // Scroll water ripple normal map gently
     materials.waterSurface.normalMap?.offset.set(elapsed * 0.035, elapsed * 0.025);
 
@@ -910,6 +920,7 @@ export function createPlazaWorld(
     }
 
     buildings.update(dt, elapsed);
+    billboard.update(dt, elapsed, isNearBillboard);
 
     // Keep shadow map clean on software GL
     if (isSoftwareGl) {
@@ -918,6 +929,7 @@ export function createPlazaWorld(
   };
 
   const dispose = () => {
+    billboard.dispose();
     buildings.dispose();
     geometries.forEach((g) => g.dispose());
     localMaterials.forEach((m) => m.dispose());
@@ -929,6 +941,7 @@ export function createPlazaWorld(
     colliders,
     landmarks,
     doors: buildings.doors,
+    billboard,
     lampLights,
     maxPlayableRadius: 41.5,
     groundHeightAt,

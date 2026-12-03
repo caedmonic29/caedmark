@@ -8,6 +8,7 @@ export interface ThirdPersonCameraController {
   distance: number;
   autoFollow: boolean;
   setPreset: (preset: CameraPreset) => void;
+  setPreviewMode: (enabled: boolean, characterYaw: number, fallbackPreset: CameraPreset) => void;
   orbitBy: (deltaYaw: number, deltaPitch: number) => void;
   zoomBy: (deltaDistance: number) => void;
   resetBehind: (characterYaw: number) => void;
@@ -49,12 +50,14 @@ export function createThirdPersonCamera(
   let currentShoulderOffset = 0.0;
   let targetShoulderOffset = 0.0;
   let autoFollow = true;
+  let previewMode = false;
 
   const currentLookAt = new THREE.Vector3(0, 1.45, 16);
   camera.position.set(0, 5.2, 24.5);
   camera.lookAt(currentLookAt);
 
   const setPreset = (preset: CameraPreset) => {
+    if (previewMode) return;
     if (preset === 'thirdPerson') {
       targetDistance = 9.0;
       targetPitch = 0.42;
@@ -73,13 +76,28 @@ export function createThirdPersonCamera(
     }
   };
 
+  const setPreviewMode = (enabled: boolean, characterYaw: number, fallbackPreset: CameraPreset) => {
+    previewMode = enabled;
+    if (enabled) {
+      targetYaw = characterYaw + 0.36;
+      targetDistance = 3.85;
+      targetPitch = 0.16;
+      targetLookHeight = 1.18;
+      targetShoulderOffset = 0.62;
+    } else {
+      setPreset(fallbackPreset);
+      targetYaw = characterYaw + Math.PI;
+    }
+  };
+
   const orbitBy = (deltaYaw: number, deltaPitch: number) => {
     targetYaw += deltaYaw;
     targetPitch = THREE.MathUtils.clamp(targetPitch + deltaPitch, 0.08, 1.28);
   };
 
   const zoomBy = (deltaDistance: number) => {
-    targetDistance = THREE.MathUtils.clamp(targetDistance + deltaDistance, 3.6, 22.0);
+    const minDist = previewMode ? 2.8 : 3.6;
+    targetDistance = THREE.MathUtils.clamp(targetDistance + deltaDistance, minDist, 22.0);
   };
 
   const resetBehind = (characterYaw: number) => {
@@ -128,6 +146,7 @@ export function createThirdPersonCamera(
     // Gentle auto-follow behind character when moving forward/laterally (never fights manual drag or walking backward)
     if (
       autoFollow &&
+      !previewMode &&
       !isManuallyOrbiting &&
       characterSpeed > 1.2 &&
       moveForwardDot > -0.35
@@ -205,6 +224,7 @@ export function createThirdPersonCamera(
       autoFollow = v;
     },
     setPreset,
+    setPreviewMode,
     orbitBy,
     zoomBy,
     resetBehind,

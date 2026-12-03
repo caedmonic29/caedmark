@@ -1,0 +1,6 @@
+{
+  "name": "Solana Plaza 3D",
+  "description": "An interactive 3D sunlit civic plaza with an articulated controllable character, click-to-move navigation, and a smooth third-person camera.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

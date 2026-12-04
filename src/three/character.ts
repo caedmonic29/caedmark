@@ -17,6 +17,7 @@ export interface ArticulatedCharacter {
     verticalVelocity: number,
     turnAngleDelta: number,
     groundY: number,
+    isSeated?: boolean,
   ) => MovementState;
   dispose: () => void;
 }
@@ -817,6 +818,7 @@ export function createArticulatedCharacter(
   let moveBlend = 0;
   let sprintBlend = 0;
   let airBlend = 0;
+  let seatedBlend = 0;
   let leanRoll = 0;
 
   const update = (
@@ -827,20 +829,24 @@ export function createArticulatedCharacter(
     verticalVelocity: number,
     turnAngleDelta: number,
     groundY: number,
+    isSeated = false,
   ): MovementState => {
     const safeDt = Math.min(dt, 0.05);
     idleTime += safeDt;
 
-    const targetMoveBlend = isGrounded ? THREE.MathUtils.clamp(horizontalSpeed / 1.4, 0, 1) : 0;
+    const targetMoveBlend =
+      !isSeated && isGrounded ? THREE.MathUtils.clamp(horizontalSpeed / 1.4, 0, 1) : 0;
     const targetSprintBlend =
-      isGrounded && horizontalSpeed > maxSpeed * 0.68
+      !isSeated && isGrounded && horizontalSpeed > maxSpeed * 0.68
         ? THREE.MathUtils.clamp((horizontalSpeed - maxSpeed * 0.68) / (maxSpeed * 0.32), 0, 1)
         : 0;
-    const targetAirBlend = isGrounded ? 0 : 1;
+    const targetAirBlend = !isSeated && !isGrounded ? 1 : 0;
+    const targetSeatedBlend = isSeated ? 1 : 0;
 
     moveBlend = THREE.MathUtils.damp(moveBlend, targetMoveBlend, 12, safeDt);
     sprintBlend = THREE.MathUtils.damp(sprintBlend, targetSprintBlend, 10, safeDt);
     airBlend = THREE.MathUtils.damp(airBlend, targetAirBlend, 14, safeDt);
+    seatedBlend = THREE.MathUtils.damp(seatedBlend, targetSeatedBlend, 14, safeDt);
 
     // Advance stride phase proportional to actual travel speed
     const strideFreq = 2.4 + sprintBlend * 0.75;
@@ -855,72 +861,88 @@ export function createArticulatedCharacter(
     const cosP = Math.cos(walkPhase);
 
     // Idle breathing
-    const idleBob = Math.sin(idleTime * 2.1) * 0.014 * (1 - moveBlend) * (1 - airBlend);
+    const idleBob = Math.sin(idleTime * 2.1) * 0.014 * (1 - moveBlend) * (1 - airBlend) * (1 - seatedBlend);
     const walkBob = Math.abs(sinP) * (0.045 + sprintBlend * 0.035) * moveBlend;
 
-    pelvisPivot.position.y = 0.86 + idleBob + walkBob;
-    bodyRig.rotation.z = leanRoll;
+    const standingPelvisY = 0.86 + idleBob + walkBob;
+    const seatedPelvisY = 0.55 + Math.sin(idleTime * 1.8) * 0.008;
+    pelvisPivot.position.y = THREE.MathUtils.lerp(standingPelvisY, seatedPelvisY, seatedBlend);
+    bodyRig.rotation.z = leanRoll * (1 - seatedBlend);
     if (nameSprite.visible) {
-      nameSprite.position.y = 2.22 + idleBob + walkBob * 0.55;
+      const standSpriteY = 2.22 + idleBob + walkBob * 0.55;
+      const sitSpriteY = 1.92;
+      nameSprite.position.y = THREE.MathUtils.lerp(standSpriteY, sitSpriteY, seatedBlend);
     }
 
-    // Forward torso lean when walking/sprinting or rising in jump
+    // Forward torso lean when walking/sprinting, or subtle relaxed recline when seated
     const forwardLean =
       moveBlend * (0.08 + sprintBlend * 0.16) +
       airBlend * THREE.MathUtils.clamp(-verticalVelocity * 0.025, -0.14, 0.14);
-    torsoPivot.rotation.x = THREE.MathUtils.damp(torsoPivot.rotation.x, forwardLean, 12, safeDt);
+    const desiredTorsoX = THREE.MathUtils.lerp(forwardLean, -0.09, seatedBlend);
+    torsoPivot.rotation.x = THREE.MathUtils.damp(torsoPivot.rotation.x, desiredTorsoX, 12, safeDt);
     torsoPivot.rotation.y = sinP * 0.09 * moveBlend;
 
-    // Subtle head stabilization & idle glance
-    headPivot.rotation.x =
+    // Subtle head stabilization, idle glance, or slight upward screen gaze when seated
+    const standingHeadX =
       -torsoPivot.rotation.x * 0.55 + Math.sin(idleTime * 1.4) * 0.025 * (1 - moveBlend);
+    const seatedHeadX = -0.12 + Math.sin(idleTime * 1.2) * 0.015;
+    headPivot.rotation.x = THREE.MathUtils.lerp(standingHeadX, seatedHeadX, seatedBlend);
     headPivot.rotation.y =
-      -torsoPivot.rotation.y * 0.5 + Math.sin(idleTime * 0.7) * 0.07 * (1 - moveBlend);
+      -torsoPivot.rotation.y * 0.5 +
+      Math.sin(idleTime * 0.7) * (isSeated ? 0.03 : 0.07) * (1 - moveBlend);
 
     // Subtle ponytail sway when moving
     ponyTailPivot.rotation.x = moveBlend * (0.18 + Math.abs(sinP) * 0.16);
     ponyTailPivot.rotation.z = sinP * 0.12 * moveBlend;
 
-    // Legs (ground stride vs airborne tuck)
+    // Legs (ground stride vs airborne tuck vs seated bend)
     const airLegLeft = -0.35 + THREE.MathUtils.clamp(verticalVelocity * 0.04, -0.2, 0.25);
     const airLegRight = 0.24;
 
-    leftLeg.hip.rotation.x = THREE.MathUtils.lerp(sinP * strideAmp, airLegLeft, airBlend);
-    rightLeg.hip.rotation.x = THREE.MathUtils.lerp(-sinP * strideAmp, airLegRight, airBlend);
+    const standLegL = THREE.MathUtils.lerp(sinP * strideAmp, airLegLeft, airBlend);
+    const standLegR = THREE.MathUtils.lerp(-sinP * strideAmp, airLegRight, airBlend);
+    leftLeg.hip.rotation.x = THREE.MathUtils.lerp(standLegL, -1.46, seatedBlend);
+    rightLeg.hip.rotation.x = THREE.MathUtils.lerp(standLegR, -1.46, seatedBlend);
 
-    // Natural knee bend during swing back & airborne
-    const leftKneeBend = THREE.MathUtils.lerp(
+    // Natural knee bend during swing back, airborne, or 90-degree bench sit
+    const standKneeL = THREE.MathUtils.lerp(
       Math.max(0, -cosP) * 0.65 * moveBlend,
       0.65,
       airBlend,
     );
-    const rightKneeBend = THREE.MathUtils.lerp(
+    const standKneeR = THREE.MathUtils.lerp(
       Math.max(0, cosP) * 0.65 * moveBlend,
       0.42,
       airBlend,
     );
-    leftLeg.knee.rotation.x = leftKneeBend;
-    rightLeg.knee.rotation.x = rightKneeBend;
+    leftLeg.knee.rotation.x = THREE.MathUtils.lerp(standKneeL, 1.46, seatedBlend);
+    rightLeg.knee.rotation.x = THREE.MathUtils.lerp(standKneeR, 1.46, seatedBlend);
 
-    // Arms (counter-swing to legs, gentle outward rest pose, lifted slightly in air)
+    // Arms (counter-swing to legs, gentle outward rest pose, or resting comfortably on lap)
     const armAmp = strideAmp * 0.82;
     const idleArmBreath = Math.sin(idleTime * 2.1 + 0.5) * 0.03 * (1 - moveBlend);
-    leftArm.shoulder.rotation.x = THREE.MathUtils.lerp(-sinP * armAmp, -0.45, airBlend);
-    rightArm.shoulder.rotation.x = THREE.MathUtils.lerp(sinP * armAmp, -0.45, airBlend);
+    const standArmLX = THREE.MathUtils.lerp(-sinP * armAmp, -0.45, airBlend);
+    const standArmRX = THREE.MathUtils.lerp(sinP * armAmp, -0.45, airBlend);
+    leftArm.shoulder.rotation.x = THREE.MathUtils.lerp(standArmLX, -0.44, seatedBlend);
+    rightArm.shoulder.rotation.x = THREE.MathUtils.lerp(standArmRX, -0.44, seatedBlend);
 
-    leftArm.shoulder.rotation.z = THREE.MathUtils.lerp(0.09 + idleArmBreath, 0.42, airBlend);
-    rightArm.shoulder.rotation.z = THREE.MathUtils.lerp(-0.09 - idleArmBreath, -0.42, airBlend);
+    const standArmLZ = THREE.MathUtils.lerp(0.09 + idleArmBreath, 0.42, airBlend);
+    const standArmRZ = THREE.MathUtils.lerp(-0.09 - idleArmBreath, -0.42, airBlend);
+    leftArm.shoulder.rotation.z = THREE.MathUtils.lerp(standArmLZ, 0.08, seatedBlend);
+    rightArm.shoulder.rotation.z = THREE.MathUtils.lerp(standArmRZ, -0.08, seatedBlend);
 
-    leftArm.elbow.rotation.x = THREE.MathUtils.lerp(
+    const standElbowL = THREE.MathUtils.lerp(
       -0.18 - Math.max(0, sinP) * 0.45 * moveBlend,
       -0.65,
       airBlend,
     );
-    rightArm.elbow.rotation.x = THREE.MathUtils.lerp(
+    const standElbowR = THREE.MathUtils.lerp(
       -0.18 - Math.max(0, -sinP) * 0.45 * moveBlend,
       -0.65,
       airBlend,
     );
+    leftArm.elbow.rotation.x = THREE.MathUtils.lerp(standElbowL, -0.82, seatedBlend);
+    rightArm.elbow.rotation.x = THREE.MathUtils.lerp(standElbowR, -0.82, seatedBlend);
 
     // Keep contact shadow pinned to ground beneath character
     const heightAboveGround = Math.max(0, root.position.y - groundY);
@@ -933,6 +955,7 @@ export function createArticulatedCharacter(
       0.46,
     );
 
+    if (isSeated) return 'seated';
     if (!isGrounded) return 'airborne';
     if (horizontalSpeed > maxSpeed * 0.68) return 'sprint';
     if (horizontalSpeed > 0.25) return 'walk';

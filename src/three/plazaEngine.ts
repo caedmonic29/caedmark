@@ -22,6 +22,7 @@ import type {
   NpcPromptInfo,
   PlazaControllerHandle,
   PlazaTelemetry,
+  SeatPromptInfo,
 } from './types';
 
 export interface PlazaEngineOptions {
@@ -377,8 +378,11 @@ export function mountPlazaEngine(
   let nearbyDoor: DoorPromptInfo | null = null;
   let nearbyNpc: NpcPromptInfo | null = null;
   let nearbyBillboard: BillboardPromptInfo | null = null;
+  let nearbySeat: SeatPromptInfo | null = null;
+  let isSeated = false;
   let pendingAutoDoorId: string | null = null;
   let pendingAutoNpcId: string | null = null;
+  let pendingAutoSeat = false;
   let dialogueOpen = false;
   let characterPreviewOpen = false;
   let isTransitioning = false;
@@ -440,9 +444,11 @@ export function mountPlazaEngine(
     if (isTransitioning || targetLoc === activeLocation) return;
     isTransitioning = true;
     dialogueOpen = false;
+    isSeated = false;
     clickTarget = null;
     pendingAutoDoorId = null;
     pendingAutoNpcId = null;
+    pendingAutoSeat = false;
     keys.clear();
     world.hideDestinationMarker();
     Object.values(interiors.rooms).forEach((r) => r.hideDestinationMarker());
@@ -516,6 +522,53 @@ export function mountPlazaEngine(
     onNpcTalk(nearbyNpc.buildingId);
   };
 
+  const sitDownAtBillboardSeat = () => {
+    if (isTransitioning || dialogueOpen || characterPreviewOpen || activeLocation !== 'plaza') {
+      return;
+    }
+    isSeated = true;
+    isGrounded = true;
+    velocity.set(0, 0, 0);
+    clickTarget = null;
+    pendingAutoDoorId = null;
+    pendingAutoNpcId = null;
+    pendingAutoSeat = false;
+    keys.clear();
+    world.hideDestinationMarker();
+    characterYaw = world.billboard.seatYaw;
+  };
+
+  const standUpFromSeat = (withJump = false) => {
+    if (!isSeated) return;
+    isSeated = false;
+    character.group.position.copy(world.billboard.seatExitPos);
+    if (withJump) {
+      velocity.y = JUMP_VELOCITY;
+      isGrounded = false;
+      audio.playJump();
+    }
+  };
+
+  const triggerSeat = () => {
+    if (isTransitioning || dialogueOpen || characterPreviewOpen || activeLocation !== 'plaza') {
+      return;
+    }
+    if (isSeated) {
+      standUpFromSeat(false);
+    } else if (nearbySeat) {
+      sitDownAtBillboardSeat();
+    } else {
+      clickTarget = world.billboard.seatApproachPos.clone();
+      pendingAutoSeat = true;
+      pendingAutoDoorId = null;
+      pendingAutoNpcId = null;
+      clickStuckTimer = 0;
+      lastClickDist = Infinity;
+      navMode = 'click';
+      world.showDestinationMarker(world.billboard.seatApproachPos.x, world.billboard.seatApproachPos.z);
+    }
+  };
+
   const triggerBillboardInteract = () => {
     if (isTransitioning || dialogueOpen || characterPreviewOpen || activeLocation !== 'plaza') {
       return;
@@ -523,6 +576,7 @@ export function mountPlazaEngine(
     clickTarget = null;
     pendingAutoNpcId = null;
     pendingAutoDoorId = null;
+    pendingAutoSeat = false;
     keys.clear();
     world.hideDestinationMarker();
     onBillboardInteract();
@@ -535,6 +589,7 @@ export function mountPlazaEngine(
       clickTarget = null;
       pendingAutoDoorId = null;
       pendingAutoNpcId = null;
+      pendingAutoSeat = false;
     }
   };
 
@@ -549,6 +604,7 @@ export function mountPlazaEngine(
       clickTarget = null;
       pendingAutoDoorId = null;
       pendingAutoNpcId = null;
+      pendingAutoSeat = false;
       world.hideDestinationMarker();
       if (activeLocation !== 'plaza') {
         interiors.rooms[activeLocation].hideDestinationMarker();
@@ -559,6 +615,8 @@ export function mountPlazaEngine(
 
   const resetCharacter = () => {
     if (dialogueOpen || characterPreviewOpen) return;
+    isSeated = false;
+    pendingAutoSeat = false;
     if (activeLocation !== 'plaza') {
       transitionToLocation('plaza', activeLocation);
       return;
@@ -585,17 +643,23 @@ export function mountPlazaEngine(
     keys.add(code);
 
     if (code === 'KeyE') {
-      if (nearbyNpc) {
+      if (isSeated) {
+        standUpFromSeat(false);
+      } else if (nearbyNpc) {
         triggerNpcTalk();
       } else if (nearbyDoor) {
         triggerDoor();
+      } else if (nearbySeat) {
+        sitDownAtBillboardSeat();
       } else if (nearbyBillboard) {
         triggerBillboardInteract();
       }
     }
     if (code === 'Space') {
       e.preventDefault();
-      if (isGrounded) {
+      if (isSeated) {
+        standUpFromSeat(true);
+      } else if (isGrounded) {
         velocity.y = JUMP_VELOCITY;
         isGrounded = false;
         audio.playJump();
@@ -641,7 +705,11 @@ export function mountPlazaEngine(
 
   const getActiveInteractiveMeshes = (): THREE.Object3D[] => {
     if (activeLocation === 'plaza') {
-      return [...world.doors.map((d) => d.hitMesh), world.billboard.hitMesh];
+      return [
+        ...world.doors.map((d) => d.hitMesh),
+        world.billboard.hitMesh,
+        world.billboard.seatHitMesh,
+      ];
     }
     const room = interiors.rooms[activeLocation];
     return [room.exitDoor.hitMesh, room.npc.hitMesh];
@@ -696,10 +764,38 @@ export function mountPlazaEngine(
 
     _raycaster.setFromCamera(_ndcPointer, camera);
 
-    // 1. Check if player clicked an interactive front door, billboard, exit door, or room NPC
+    // 1. Check if player clicked an interactive front door, billboard, viewing seat, exit door, or room NPC
     const interactiveHits = _raycaster.intersectObjects(getActiveInteractiveMeshes(), false);
     if (interactiveHits.length > 0) {
       const userData = interactiveHits[0].object.userData;
+      const billboardSeatId = userData.billboardSeatId as string | undefined;
+      if (billboardSeatId && activeLocation === 'plaza') {
+        if (isSeated) {
+          standUpFromSeat(false);
+        } else {
+          const dist = Math.hypot(
+            character.group.position.x - world.billboard.seatTriggerPos.x,
+            character.group.position.z - world.billboard.seatTriggerPos.z,
+          );
+          if (dist <= 3.1) {
+            sitDownAtBillboardSeat();
+          } else {
+            clickTarget = world.billboard.seatApproachPos.clone();
+            pendingAutoSeat = true;
+            pendingAutoDoorId = null;
+            pendingAutoNpcId = null;
+            clickStuckTimer = 0;
+            lastClickDist = Infinity;
+            navMode = 'click';
+            world.showDestinationMarker(
+              world.billboard.seatApproachPos.x,
+              world.billboard.seatApproachPos.z,
+            );
+          }
+        }
+        return;
+      }
+
       const billboardId = userData.billboardId as string | undefined;
       if (billboardId && activeLocation === 'plaza') {
         triggerBillboardInteract();
@@ -798,9 +894,14 @@ export function mountPlazaEngine(
 
     resolveCollisions(hitPt, PLAYER_RADIUS + 0.12, activeColliders, activeMaxRadius);
 
+    if (isSeated) {
+      standUpFromSeat(false);
+    }
+
     clickTarget = hitPt;
     pendingAutoDoorId = null;
     pendingAutoNpcId = null;
+    pendingAutoSeat = false;
     clickStuckTimer = 0;
     lastClickDist = Infinity;
     navMode = 'click';
@@ -881,6 +982,8 @@ export function mountPlazaEngine(
   let lastSentDoorId: string | null = null;
   let lastSentNpcId: string | null = null;
   let lastSentBillboardId: string | null = null;
+  let lastSentSeatId: string | null = null;
+  let lastSentSeated = false;
   let currentLampIntensity = initialAtmo.lampIntensity;
   let currentLanternEmissive = initialAtmo.lanternEmissive;
 
@@ -963,9 +1066,13 @@ export function mountPlazaEngine(
     const hasKeyboardInput = kbForward !== 0 || kbStrafe !== 0;
 
     if (hasKeyboardInput) {
+      if (isSeated) {
+        standUpFromSeat(false);
+      }
       navMode = 'keyboard';
       pendingAutoDoorId = null;
       pendingAutoNpcId = null;
+      pendingAutoSeat = false;
       if (clickTarget) {
         clickTarget = null;
         world.hideDestinationMarker();
@@ -981,7 +1088,27 @@ export function mountPlazaEngine(
     _forwardVec.set(-Math.sin(thirdPersonCam.yaw), 0, -Math.cos(thirdPersonCam.yaw)).normalize();
     _rightVec.set(Math.cos(thirdPersonCam.yaw), 0, -Math.sin(thirdPersonCam.yaw)).normalize();
 
-    if (hasKeyboardInput) {
+    if (isSeated) {
+      // Gently glide character center onto the viewing seat & lock yaw toward the billboard
+      velocity.set(0, 0, 0);
+      character.group.position.x = THREE.MathUtils.damp(
+        character.group.position.x,
+        world.billboard.seatSpotPos.x,
+        16,
+        dt,
+      );
+      character.group.position.z = THREE.MathUtils.damp(
+        character.group.position.z,
+        world.billboard.seatSpotPos.z,
+        16,
+        dt,
+      );
+      character.group.position.y = THREE.MathUtils.damp(character.group.position.y, 0, 16, dt);
+      let diff = ((world.billboard.seatYaw - characterYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      characterYaw += diff * (1 - Math.exp(-16 * dt));
+      character.group.rotation.y = characterYaw;
+    } else if (hasKeyboardInput) {
       _moveDir
         .addScaledVector(_forwardVec, kbForward)
         .addScaledVector(_rightVec, kbStrafe)
@@ -995,12 +1122,16 @@ export function mountPlazaEngine(
       if (dist <= 0.42) {
         const autoDoor = pendingAutoDoorId;
         const autoNpc = pendingAutoNpcId;
+        const autoSeat = pendingAutoSeat;
         clickTarget = null;
         pendingAutoDoorId = null;
         pendingAutoNpcId = null;
+        pendingAutoSeat = false;
         world.hideDestinationMarker();
         currentRoom?.hideDestinationMarker();
-        if (autoNpc && activeLocation !== 'plaza') {
+        if (autoSeat && activeLocation === 'plaza') {
+          sitDownAtBillboardSeat();
+        } else if (autoNpc && activeLocation !== 'plaza') {
           onNpcTalk(activeLocation);
         } else if (autoDoor) {
           if (activeLocation === 'plaza') {
@@ -1021,6 +1152,7 @@ export function mountPlazaEngine(
             clickTarget = null;
             pendingAutoDoorId = null;
             pendingAutoNpcId = null;
+            pendingAutoSeat = false;
             world.hideDestinationMarker();
             currentRoom?.hideDestinationMarker();
           }
@@ -1032,17 +1164,17 @@ export function mountPlazaEngine(
     }
 
     // 3. Smooth horizontal velocity acceleration / deceleration
-    const targetVx = _moveDir.x * maxSpeed;
-    const targetVz = _moveDir.z * maxSpeed;
+    const targetVx = isSeated ? 0 : _moveDir.x * maxSpeed;
+    const targetVz = isSeated ? 0 : _moveDir.z * maxSpeed;
     const accelLambda = _moveDir.lengthSq() > 0.001 ? 12 : 14;
     velocity.x = THREE.MathUtils.damp(velocity.x, targetVx, accelLambda, dt);
     velocity.z = THREE.MathUtils.damp(velocity.z, targetVz, accelLambda, dt);
 
-    const horizontalSpeed = Math.hypot(velocity.x, velocity.z);
+    const horizontalSpeed = isSeated ? 0 : Math.hypot(velocity.x, velocity.z);
 
     // 4. Smoothly rotate character to face velocity direction
     let turnAngleDelta = 0;
-    if (horizontalSpeed > 0.25) {
+    if (!isSeated && horizontalSpeed > 0.25) {
       const targetCharYaw = Math.atan2(velocity.x, velocity.z);
       let diff = ((targetCharYaw - characterYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (diff < -Math.PI) diff += Math.PI * 2;
@@ -1058,13 +1190,15 @@ export function mountPlazaEngine(
     const activeGroundFn = currentRoom ? currentRoom.groundHeightAt : plazaGroundHeightAt;
 
     const pos = character.group.position;
-    pos.x += velocity.x * dt;
-    pos.z += velocity.z * dt;
-    resolveCollisions(pos, PLAYER_RADIUS, activeColliders, activeMaxRadius);
+    if (!isSeated) {
+      pos.x += velocity.x * dt;
+      pos.z += velocity.z * dt;
+      resolveCollisions(pos, PLAYER_RADIUS, activeColliders, activeMaxRadius);
+    }
 
     // 6. Vertical gravity & stepped ground height
     const floorY = activeGroundFn(pos.x, pos.z);
-    if (!isGrounded || pos.y > floorY + 0.02) {
+    if (!isSeated && (!isGrounded || pos.y > floorY + 0.02)) {
       velocity.y -= GRAVITY * dt;
       pos.y += velocity.y * dt;
       if (pos.y <= floorY) {
@@ -1090,12 +1224,14 @@ export function mountPlazaEngine(
       velocity.y,
       turnAngleDelta,
       floorY,
+      isSeated,
     );
 
-    // 8. Door, NPC & Billboard proximity detection + threshold feedback
+    // 8. Door, NPC, Billboard & Viewing Seat proximity detection + threshold feedback
     let detectedDoor: DoorPromptInfo | null = null;
     let detectedNpc: NpcPromptInfo | null = null;
     let detectedBillboard: BillboardPromptInfo | null = null;
+    let detectedSeat: SeatPromptInfo | null = null;
     if (!isTransitioning && !dialogueOpen && !characterPreviewOpen) {
       if (currentRoom) {
         const dNpc = Math.hypot(
@@ -1158,11 +1294,23 @@ export function mountPlazaEngine(
           pos.x - world.billboard.triggerPos.x,
           pos.z - world.billboard.triggerPos.z,
         );
-        if (dBillboard <= 4.8) {
+        if (dBillboard <= 3.6) {
           detectedBillboard = {
             id: world.billboard.id,
             title: 'Plaza Jumbotron',
             promptText: 'Press E or Click Screen to Select Video',
+          };
+        }
+
+        const dSeat = Math.hypot(
+          pos.x - world.billboard.seatTriggerPos.x,
+          pos.z - world.billboard.seatTriggerPos.z,
+        );
+        if (dSeat <= 2.6) {
+          detectedSeat = {
+            id: 'main-billboard-seat',
+            label: 'Viewing Bench',
+            promptText: isSeated ? 'Press E or WASD to Stand Up' : 'Press E or Click Seat to Sit',
           };
         }
       }
@@ -1170,6 +1318,7 @@ export function mountPlazaEngine(
     nearbyDoor = detectedDoor;
     nearbyNpc = detectedNpc;
     nearbyBillboard = detectedBillboard;
+    nearbySeat = detectedSeat;
 
     if (currentRoom) {
       currentRoom.update(dt, elapsed, Boolean(detectedNpc));
@@ -1194,23 +1343,28 @@ export function mountPlazaEngine(
 
     skyDome.position.copy(camera.position);
 
-    // 9. Throttled HUD telemetry (~12 Hz, or immediately if door/NPC/billboard/location changed)
+    // 9. Throttled HUD telemetry (~12 Hz, or immediately if door/NPC/billboard/seat/location changed)
     telemetryTimer += dt;
     const nextDoorId = nearbyDoor ? nearbyDoor.id : null;
     const nextNpcId = nearbyNpc ? nearbyNpc.id : null;
     const nextBillboardId = nearbyBillboard ? nearbyBillboard.id : null;
+    const nextSeatId = nearbySeat ? nearbySeat.id : null;
     if (
       telemetryTimer >= 0.08 ||
       activeLocation !== lastSentLocation ||
       nextDoorId !== lastSentDoorId ||
       nextNpcId !== lastSentNpcId ||
-      nextBillboardId !== lastSentBillboardId
+      nextBillboardId !== lastSentBillboardId ||
+      nextSeatId !== lastSentSeatId ||
+      isSeated !== lastSentSeated
     ) {
       telemetryTimer = 0;
       lastSentLocation = activeLocation;
       lastSentDoorId = nextDoorId;
       lastSentNpcId = nextNpcId;
       lastSentBillboardId = nextBillboardId;
+      lastSentSeatId = nextSeatId;
+      lastSentSeated = isSeated;
       let nearLandmark: string | null = null;
       if (currentRoom) {
         nearLandmark = currentRoom.name;
@@ -1231,9 +1385,11 @@ export function mountPlazaEngine(
         navMode,
         nearLandmark,
         location: activeLocation,
+        isSeated,
         nearbyDoor,
         nearbyNpc,
         nearbyBillboard,
+        nearbySeat,
       });
     }
 
@@ -1365,6 +1521,7 @@ export function mountPlazaEngine(
     triggerDoor,
     triggerNpcTalk,
     triggerBillboardInteract,
+    triggerSeat,
     setDialogueOpen,
     setCharacterAppearance,
     setCharacterPreview,

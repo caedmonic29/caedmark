@@ -853,7 +853,7 @@ export function createPlazaWorld(
   // =========================================================================
   const landmarks: PlazaLandmark[] = [
     ...buildings.landmarks,
-    { name: 'Plaza Jumbotron', x: -12.2, z: -18.8, radius: 6.8 },
+    { name: 'Plaza Jumbotron', x: -13.5, z: 1.5, radius: 6.8 },
     { name: 'Central Fountain Terrace', x: 0, z: 0, radius: 10.5 },
     { name: 'North Colonnade', x: 0, z: -24.5, radius: 7.5 },
     { name: 'South Colonnade', x: 0, z: 24.5, radius: 7.5 },

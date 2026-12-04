@@ -6,7 +6,7 @@ export type AtmospherePreset = 'morning' | 'golden' | 'twilight';
 
 export type CameraPreset = 'thirdPerson' | 'overShoulder' | 'promenade';
 
-export type MovementState = 'idle' | 'walk' | 'sprint' | 'airborne';
+export type MovementState = 'idle' | 'walk' | 'sprint' | 'airborne' | 'seated';
 
 export interface ColliderCircle {
   kind: 'circle';
@@ -60,6 +60,12 @@ export interface BillboardPromptInfo {
   promptText: string;
 }
 
+export interface SeatPromptInfo {
+  id: string;
+  label: string;
+  promptText: string;
+}
+
 export interface PlazaTelemetry {
   x: number;
   z: number;
@@ -68,9 +74,11 @@ export interface PlazaTelemetry {
   navMode: 'keyboard' | 'click';
   nearLandmark: string | null;
   location: ActiveLocation;
+  isSeated: boolean;
   nearbyDoor: DoorPromptInfo | null;
   nearbyNpc: NpcPromptInfo | null;
   nearbyBillboard: BillboardPromptInfo | null;
+  nearbySeat: SeatPromptInfo | null;
 }
 
 export interface PlazaControllerHandle {
@@ -82,6 +90,7 @@ export interface PlazaControllerHandle {
   triggerDoor: () => void;
   triggerNpcTalk: () => void;
   triggerBillboardInteract: () => void;
+  triggerSeat: () => void;
   setDialogueOpen: (open: boolean) => void;
   setCharacterAppearance: (appearance: CharacterAppearance) => void;
   setCharacterPreview: (open: boolean) => void;

@@ -7,7 +7,8 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  type Timestamp,
+  Timestamp,
+  where,
 } from 'firebase/firestore';
 import type { CharacterAppearance, CharacterGender } from '../config/characterPresets';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -147,11 +148,18 @@ export async function recordVisitorCheckIn(appearance: CharacterAppearance): Pro
   }
 }
 
+const VISITOR_QUERY_FLOOR = Timestamp.fromDate(new Date(Date.UTC(2020, 0, 1)));
+
 export function subscribeToVisitors(
   onUpdate: (state: VisitorDashboardState) => void,
 ): () => void {
   const visitorsRef = collection(db, 'visitors');
-  const visitorsQuery = query(visitorsRef, orderBy('visitedAt', 'desc'), limit(500));
+  const visitorsQuery = query(
+    visitorsRef,
+    where('visitedAt', '>=', VISITOR_QUERY_FLOOR),
+    orderBy('visitedAt', 'desc'),
+    limit(500),
+  );
 
   return onSnapshot(
     visitorsQuery,

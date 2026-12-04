@@ -1,4 +1,5 @@
 import {
+  Armchair,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -45,6 +46,7 @@ interface PlazaHUDProps {
   onResetCharacter: () => void;
   onTriggerDoor: () => void;
   onTriggerNpcTalk: () => void;
+  onTriggerSeat: () => void;
   onTriggerBillboard: () => void;
   onStopBillboardVideo: () => void;
   onCloseNpcDialogue: () => void;
@@ -73,6 +75,7 @@ const STATE_LABELS: Record<PlazaTelemetry['movementState'], string> = {
   walk: 'Walking',
   sprint: 'Sprinting',
   airborne: 'Airborne',
+  seated: 'Seated',
 };
 
 export function PlazaHUD({
@@ -97,6 +100,7 @@ export function PlazaHUD({
   onResetCharacter,
   onTriggerDoor,
   onTriggerNpcTalk,
+  onTriggerSeat,
   onTriggerBillboard,
   onStopBillboardVideo,
   onCloseNpcDialogue,
@@ -318,10 +322,74 @@ export function PlazaHUD({
         </div>
       )}
 
-      {/* Billboard Interaction Prompt (shown when standing near the 3D Jumbotron) */}
+      {/* Seated Viewing Controls (shown while sitting on the bench in front of the Jumbotron) */}
+      {!hideExploreOverlays && !isIndoors && telemetry.isSeated && (
+        <div
+          className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 transition-all duration-200 ease-out ${
+            dockCollapsed ? 'bottom-16' : 'bottom-40 sm:bottom-36'
+          }`}
+        >
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-sky-300/35 bg-slate-900/95 p-1.5 text-slate-100 shadow-2xl">
+            <button
+              type="button"
+              onClick={onTriggerSeat}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-slate-800 px-3 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:border-white/25 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-sky-300/40 bg-sky-500/20 font-mono text-[11px] font-semibold text-sky-200">
+                E
+              </span>
+              <span>Stand Up</span>
+            </button>
+            <button
+              type="button"
+              onClick={onTriggerBillboard}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0 transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <MonitorPlay className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{activeBillboardVideo ? 'Change Video' : 'Select Video'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Viewing Seat Interaction Prompt (shown near the bench in front of the Jumbotron) */}
       {!hideExploreOverlays &&
+        !telemetry.isSeated &&
         !telemetry.nearbyNpc &&
         !telemetry.nearbyDoor &&
+        telemetry.nearbySeat && (
+          <div
+            className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 transition-all duration-200 ease-out ${
+              dockCollapsed ? 'bottom-16' : 'bottom-40 sm:bottom-36'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={onTriggerSeat}
+              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-300/40 bg-slate-900/95 px-4 py-2.5 text-left text-slate-100 shadow-2xl transition-colors hover:border-emerald-300/70 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-emerald-300/40 bg-emerald-500/20 font-mono text-xs font-semibold text-emerald-200">
+                E
+              </span>
+              <span className="flex flex-col">
+                <span className="text-sm font-medium text-white whitespace-nowrap">
+                  {telemetry.nearbySeat.promptText}
+                </span>
+                <span className="text-xs text-slate-300 whitespace-nowrap">
+                  {telemetry.nearbySeat.label}
+                </span>
+              </span>
+              <Armchair className="ml-1 h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+      {/* Billboard Interaction Prompt (shown when standing near the 3D Jumbotron) */}
+      {!hideExploreOverlays &&
+        !telemetry.isSeated &&
+        !telemetry.nearbyNpc &&
+        !telemetry.nearbyDoor &&
+        !telemetry.nearbySeat &&
         telemetry.nearbyBillboard && (
           <div
             className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 transition-all duration-200 ease-out ${

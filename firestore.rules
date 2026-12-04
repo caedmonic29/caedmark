@@ -88,10 +88,10 @@ service cloud.firestore {
     // Public plaza visitor check-ins (create-only for guests, delete for verified admins)
     match /visitors/{visitorId} {
       allow get: if isValidId(visitorId)
-        && resource.data.dateKey is string
-        && resource.data.visitorName is string;
-      allow list: if resource.data.dateKey is string
-        && resource.data.visitorName is string;
+        && (resource == null || (resource.data.dateKey is string && resource.data.visitorName is string));
+      allow list: if request.query.limit != null
+        && request.query.limit <= 500
+        && resource.data.visitedAt >= timestamp.date(2020, 1, 1);
       allow create: if isValidId(visitorId) && isValidVisitorCheckIn(incoming());
       allow update: if false;
       allow delete: if isValidId(visitorId) && isAdmin();
@@ -100,8 +100,7 @@ service cloud.firestore {
     // Plaza 3D Jumbotron / Billboard config (public get for visitors, verified admin writes)
     match /billboard/{configId} {
       allow get: if isValidId(configId)
-        && resource.data.welcomeMessage is string
-        && resource.data.videos is list;
+        && (resource == null || (resource.data.welcomeMessage is string && resource.data.videos is list));
       allow list: if false;
       allow create: if isValidId(configId) && isAdmin() && isValidBillboardConfig(incoming());
       allow update: if isValidId(configId)

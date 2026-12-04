@@ -49,8 +49,10 @@ const INITIAL_TELEMETRY: PlazaTelemetry = {
   navMode: 'keyboard',
   nearLandmark: null,
   location: 'plaza',
+  isSeated: false,
   nearbyDoor: null,
   nearbyNpc: null,
+  nearbySeat: null,
   nearbyBillboard: null,
 };
 
@@ -341,6 +343,10 @@ export default function App() {
     engineRef.current?.triggerNpcTalk();
   }, []);
 
+  const handleTriggerSeat = useCallback(() => {
+    engineRef.current?.triggerSeat();
+  }, []);
+
   const handleTriggerBillboard = useCallback(() => {
     setCharacterPickerOpen(false);
     setVisitorsModalOpen(false);
@@ -476,6 +482,7 @@ export default function App() {
         onResetCharacter={handleResetCharacter}
         onTriggerDoor={handleTriggerDoor}
         onTriggerNpcTalk={handleTriggerNpcTalk}
+        onTriggerSeat={handleTriggerSeat}
         onTriggerBillboard={handleTriggerBillboard}
         onStopBillboardVideo={handleStopBillboardVideo}
         onCloseNpcDialogue={handleCloseNpcDialogue}

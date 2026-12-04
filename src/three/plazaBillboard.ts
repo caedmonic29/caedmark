@@ -13,9 +13,15 @@ export interface PlazaBillboard {
   id: string;
   group: THREE.Group;
   hitMesh: THREE.Mesh;
+  seatHitMesh: THREE.Mesh;
   colliders: Collider[];
   triggerPos: THREE.Vector3;
   approachPos: THREE.Vector3;
+  seatTriggerPos: THREE.Vector3;
+  seatApproachPos: THREE.Vector3;
+  seatSpotPos: THREE.Vector3;
+  seatExitPos: THREE.Vector3;
+  seatYaw: number;
   promptRingMat: THREE.MeshBasicMaterial;
   cssObject: CSS3DObject;
   setConfig: (config: BillboardConfig) => void;
@@ -26,8 +32,8 @@ export interface PlazaBillboard {
   dispose: () => void;
 }
 
-const BILLBOARD_POS = new THREE.Vector3(-12.2, 0, -18.8);
-const BILLBOARD_LOOK_TARGET = new THREE.Vector3(0, 0, 8);
+const BILLBOARD_POS = new THREE.Vector3(-13.5, 0, 1.5);
+const BILLBOARD_LOOK_TARGET = new THREE.Vector3(0, 0, 16);
 
 const SCREEN_WIDTH_M = 6.72;
 const SCREEN_HEIGHT_M = 3.78;
@@ -335,10 +341,138 @@ export function createPlazaBillboard(
   promptPad.position.set(0, 0.03, 3.1);
   group.add(promptPad);
 
-  // Compute world positions & OBB plinth collider
+  // 5B. Viewing Bench / Lounge Seat in front of Billboard (faces -Z toward screen)
+  const seatGroup = new THREE.Group();
+  seatGroup.position.set(0, 0, 5.45);
+  group.add(seatGroup);
+
+  const cushionMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#1e293b'),
+      roughness: 0.78,
+      metalness: 0.06,
+    }),
+  );
+
+  // Twin pedestal steel legs + ground footpads
+  for (const lx of [-1.35, 0, 1.35]) {
+    const footPad = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.18, 0.04, 0.72)),
+      trimSteelMat,
+    );
+    footPad.position.set(lx, 0.02, 0.04);
+    footPad.castShadow = true;
+    footPad.receiveShadow = true;
+    seatGroup.add(footPad);
+
+    const legPost = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.1, 0.38, 0.56)),
+      materials.castBronze,
+    );
+    legPost.position.set(lx, 0.21, 0.04);
+    legPost.castShadow = true;
+    seatGroup.add(legPost);
+  }
+
+  // Timber seat base deck + upholstered comfort cushion (top at y = 0.46)
+  const seatDeck = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(3.15, 0.06, 0.68)),
+    materials.timber,
+  );
+  seatDeck.position.set(0, 0.4, 0.02);
+  seatDeck.castShadow = true;
+  seatDeck.receiveShadow = true;
+  seatGroup.add(seatDeck);
+
+  const seatCushion = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.86, 0.055, 0.56)),
+    cushionMat,
+  );
+  seatCushion.position.set(0, 0.445, -0.01);
+  seatCushion.castShadow = true;
+  seatCushion.receiveShadow = true;
+  seatGroup.add(seatCushion);
+
+  // Subtle sky-blue under-seat accent strip tying seat visually to Jumbotron
+  const seatGlowTrim = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.6, 0.03, 0.04)),
+    accentStripMat,
+  );
+  seatGlowTrim.position.set(0, 0.39, -0.32);
+  seatGroup.add(seatGlowTrim);
+
+  // Backrest supports + slatted timber backrest + back pad on +Z (behind seated guest)
+  for (const bx of [-1.35, 1.35]) {
+    const backPost = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.09, 0.54, 0.09)),
+      materials.castBronze,
+    );
+    backPost.position.set(bx, 0.65, 0.3);
+    backPost.rotation.x = 0.14;
+    backPost.castShadow = true;
+    seatGroup.add(backPost);
+
+    // Sculpted armrests
+    const armSupport = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.07, 0.24, 0.07)),
+      materials.castBronze,
+    );
+    armSupport.position.set(bx * 1.11, 0.54, -0.15);
+    armSupport.castShadow = true;
+    seatGroup.add(armSupport);
+
+    const armRest = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.11, 0.055, 0.58)),
+      materials.timber,
+    );
+    armRest.position.set(bx * 1.11, 0.66, 0.05);
+    armRest.castShadow = true;
+    seatGroup.add(armRest);
+  }
+
+  for (let s = 0; s < 2; s++) {
+    const backSlat = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.96, 0.14, 0.06)),
+      materials.timber,
+    );
+    backSlat.position.set(0, 0.64 + s * 0.18, 0.28 + s * 0.025);
+    backSlat.rotation.x = 0.14;
+    backSlat.castShadow = true;
+    backSlat.receiveShadow = true;
+    seatGroup.add(backSlat);
+  }
+
+  const backCushion = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.74, 0.26, 0.055)),
+    cushionMat,
+  );
+  backCushion.position.set(0, 0.72, 0.25);
+  backCushion.rotation.x = 0.14;
+  backCushion.castShadow = true;
+  seatGroup.add(backCushion);
+
+  // Invisible click hitbox for the viewing bench
+  const seatHitMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(3.4, 1.1, 1.05)),
+    hitMat,
+  );
+  seatHitMesh.position.set(0, 0.55, 0.04);
+  seatHitMesh.userData.billboardSeatId = 'main-billboard-seat';
+  seatGroup.add(seatHitMesh);
+
+  // Compute world positions & OBB colliders for plinth and viewing bench
   group.updateMatrixWorld(true);
   const triggerPos = new THREE.Vector3(0, 0, 3.1).applyMatrix4(group.matrixWorld);
   const approachPos = new THREE.Vector3(0, 0, 3.4).applyMatrix4(group.matrixWorld);
+  const seatWorldCenter = new THREE.Vector3(0, 0, 5.45).applyMatrix4(group.matrixWorld);
+  const seatSpotPos = new THREE.Vector3(0, 0, 5.38).applyMatrix4(group.matrixWorld);
+  const seatExitPos = new THREE.Vector3(0, 0, 4.35).applyMatrix4(group.matrixWorld);
+  const seatApproachPos = new THREE.Vector3(0, 0, 4.45).applyMatrix4(group.matrixWorld);
+  const seatTriggerPos = seatWorldCenter.clone();
+  const seatYaw = Math.atan2(
+    BILLBOARD_POS.x - seatSpotPos.x,
+    BILLBOARD_POS.z - seatSpotPos.z,
+  );
 
   const colliders: Collider[] = [
     {
@@ -347,6 +481,14 @@ export function createPlazaBillboard(
       cz: BILLBOARD_POS.z,
       halfW: 2.7,
       halfD: 1.0,
+      rotY: group.rotation.y,
+    },
+    {
+      kind: 'obb',
+      cx: seatWorldCenter.x,
+      cz: seatWorldCenter.z,
+      halfW: 1.72,
+      halfD: 0.52,
       rotY: group.rotation.y,
     },
   ];
@@ -519,9 +661,15 @@ export function createPlazaBillboard(
     id: 'main-billboard',
     group,
     hitMesh,
+    seatHitMesh,
     colliders,
     triggerPos,
     approachPos,
+    seatTriggerPos,
+    seatApproachPos,
+    seatSpotPos,
+    seatExitPos,
+    seatYaw,
     promptRingMat,
     cssObject,
     setConfig,
